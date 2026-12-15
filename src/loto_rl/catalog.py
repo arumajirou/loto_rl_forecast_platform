@@ -9,7 +9,7 @@ import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
@@ -86,12 +86,12 @@ def fetch(url: str, timeout: float) -> Page:
 
 
 def next_url(current: str, link: str) -> str | None:
-    matches = re.findall(r'<([^>]+)>\s*;\s*rel\s*=\s*"?next"?(?=\s*[,;]|\s*$)', link, re.I)
+    matches = re.findall(r'<([^>]+)>\s*;\s*rel\s*=\s*"?next"?(?=\s*[,;]|\s*$)', link, re.IGNORECASE)
     if len(matches) > 1:
         raise CatalogError("MULTIPLE_NEXT_LINKS")
     if matches:
         return validate_url(urljoin(current, matches[0]))
-    if re.search(r'\brel\s*=\s*"?next\b', link, re.I):
+    if re.search(r'\brel\s*=\s*"?next\b', link, re.IGNORECASE):
         raise CatalogError("MALFORMED_NEXT_LINK")
     return None
 
@@ -118,7 +118,7 @@ def normalize(obj: Any) -> dict[str, Any]:
     if revision and not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
         revision = None
     tags = obj.get("tags")
-    tags = sorted(set(x for x in tags if isinstance(x, str))) if isinstance(tags, list) else []
+    tags = sorted({x for x in tags if isinstance(x, str)}) if isinstance(tags, list) else []
     card = obj.get("cardData")
     license_ = text_field(card.get("license")) if isinstance(card, dict) else None
     licenses = sorted({t.split(":", 1)[1] for t in tags if t.startswith("license:")})
@@ -260,4 +260,4 @@ def summary(db: sqlite3.Connection, snapshot: str) -> dict[str, Any]:
 
 def records(db: sqlite3.Connection, snapshot: str) -> list[dict[str, Any]]:
     summary(db, snapshot)
-    return [dict(json.loads(row["payload"]), metadata_hash=row["metadata_hash"], retrieved_at=datetime.fromtimestamp(row["retrieved"], timezone.utc).isoformat(), snapshot_id=snapshot) for row in db.execute("SELECT payload,metadata_hash,retrieved FROM models WHERE snapshot=? ORDER BY model_id,revision", (snapshot,))]
+    return [dict(json.loads(row["payload"]), metadata_hash=row["metadata_hash"], retrieved_at=datetime.fromtimestamp(row["retrieved"], UTC).isoformat(), snapshot_id=snapshot) for row in db.execute("SELECT payload,metadata_hash,retrieved FROM models WHERE snapshot=? ORDER BY model_id,revision", (snapshot,))]
