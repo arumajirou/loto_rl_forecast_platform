@@ -17,7 +17,14 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-SPECS = {"mini": (5, 31), "loto6": (6, 43), "loto7": (7, 37), "bingo5": (8, 40), "numbers3": (3, 9), "numbers4": (4, 9)}
+SPECS = {
+    "mini": (5, 31),
+    "loto6": (6, 43),
+    "loto7": (7, 37),
+    "bingo5": (8, 40),
+    "numbers3": (3, 9),
+    "numbers4": (4, 9),
+}
 METHODS = ("contextual_reward", "empirical_hit", "midpoint", "persistence")
 Draw = tuple[int, date, tuple[int, ...]]
 
@@ -32,7 +39,9 @@ def bounds(game: str, pos: int) -> tuple[int, int]:
 
 
 def label(value: str) -> str:
-    return "".join(unicodedata.normalize("NFKC", value).lower().split()).replace("抽せん", "抽選")
+    return "".join(unicodedata.normalize("NFKC", value).lower().split()).replace(
+        "抽せん", "抽選"
+    )
 
 
 def field(headers: dict[str, str], aliases: tuple[str, ...]) -> str | None:
@@ -80,10 +89,42 @@ def load(path: Path, game: str) -> list[Draw]:
     date_col = field(headers, ("draw_date", "抽選日", "開催日", "日付"))
     columns = []
     for i in range(1, count + 1):
-        aliases = (f"d{i}", f"digit{i}", f"数字{i}", f"桁{i}") if digits else (f"n{i}", f"num{i}", f"number{i}", f"本数字{i}", f"第{i}", f"第{i}数字", f"数字{i}", f"ボール{i}")
+        aliases = (
+            (f"d{i}", f"digit{i}", f"数字{i}", f"桁{i}")
+            if digits
+            else (
+                f"n{i}",
+                f"num{i}",
+                f"number{i}",
+                f"本数字{i}",
+                f"第{i}",
+                f"第{i}数字",
+                f"数字{i}",
+                f"ボール{i}",
+            )
+        )
         columns.append(field(headers, aliases))
-    combined = field(headers, ("抽選数字", "抽選番号", "本数字", "当選番号", "当せん番号", "number", "digits")) if digits and not any(columns) else None
-    if draw_col is None or date_col is None or (combined is None and any(c is None for c in columns)):
+    combined = (
+        field(
+            headers,
+            (
+                "抽選数字",
+                "抽選番号",
+                "本数字",
+                "当選番号",
+                "当せん番号",
+                "number",
+                "digits",
+            ),
+        )
+        if digits and not any(columns)
+        else None
+    )
+    if (
+        draw_col is None
+        or date_col is None
+        or (combined is None and any(c is None for c in columns))
+    ):
         raise ValueError("INVALID_SCHEMA")
     for row in reader:
         if None in row or any(value is None for value in row.values()):
@@ -110,7 +151,9 @@ def load(path: Path, game: str) -> list[Draw]:
             lo, hi = bounds(game, i)
             if not lo <= value <= hi:
                 raise ValueError("OUT_OF_RANGE")
-        if game in ("mini", "loto6", "loto7") and any(a >= b for a, b in pairwise(values)):
+        if game in ("mini", "loto6", "loto7") and any(
+            a >= b for a, b in pairwise(values)
+        ):
             raise ValueError("UNORDERED_DRAW")
         rows.append((number, when, values))
     if not rows:
@@ -120,16 +163,34 @@ def load(path: Path, game: str) -> list[Draw]:
         raise ValueError("DRAW_GAP_DUPLICATE_OR_DATE_ORDER")
     return rows
 
+
 def fingerprint(rows: list[Draw]) -> str:
     payload = [(n, d.isoformat(), v) for n, d, v in rows]
-    return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(payload, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def discover(root: Path) -> dict[str, list[Path]]:
     found: dict[str, list[Path]] = {g: [] for g in SPECS}
     for directory, dirs, names in os.walk(root):
         depth = len(Path(directory).relative_to(root).parts)
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in {"venv", "audit", "models", "node_modules", "docs", "features", "__pycache__"} and depth < 6)
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if not d.startswith(".")
+            and d
+            not in {
+                "venv",
+                "audit",
+                "models",
+                "node_modules",
+                "docs",
+                "features",
+                "__pycache__",
+            }
+            and depth < 6
+        )
         for game in SPECS:
             for name in sorted(set(names) & {f"{game}.csv", f"canonical_{game}.csv"}):
                 path = Path(directory) / name
@@ -145,12 +206,25 @@ def choose(paths: list[Path], game: str) -> list[Draw]:
         try:
             rows = load(path, game)
         except (ValueError, TypeError, OSError, csv.Error) as exc:
-            code = str(exc) if isinstance(exc, ValueError) and re.fullmatch(r"[A-Z_]+", str(exc)) else type(exc).__name__
+            code = (
+                str(exc)
+                if isinstance(exc, ValueError) and re.fullmatch(r"[A-Z_]+", str(exc))
+                else type(exc).__name__
+            )
             rejected[code] += 1
             print("INPUT_REJECT", game, path, code, flush=True)
             continue
         valid[fingerprint(rows)] = rows
-        print("INPUT_ACCEPT", game, path, "rows", len(rows), "last_draw", rows[-1][0], flush=True)
+        print(
+            "INPUT_ACCEPT",
+            game,
+            path,
+            "rows",
+            len(rows),
+            "last_draw",
+            rows[-1][0],
+            flush=True,
+        )
     if not valid:
         reason = ",".join(f"{code}={count}" for code, count in sorted(rejected.items()))
         raise ValueError("MISSING_VALID_INPUT" + (": " + reason if reason else ""))
@@ -160,6 +234,7 @@ def choose(paths: list[Path], game: str) -> list[Draw]:
     if any(by_draw.get(row[0]) != row for rows in valid.values() for row in rows):
         raise ValueError("AMBIGUOUS_INPUT")
     return largest
+
 
 class Policy:
     """Full feedback: every possible integer action has a known past reward."""
@@ -186,12 +261,26 @@ class Policy:
         if method == "midpoint":
             return (self.lo + self.hi) // 2
         local = self.context.get(self.bucket(previous), Counter())
-        return max(range(self.lo, self.hi + 1), key=lambda a: (self.hits(local, a) + 20 * self.hits(self.global_counts, a) / self.total if method == "contextual_reward" else self.hits(self.global_counts, a), -abs(a - self.mid), -a))
+        return max(
+            range(self.lo, self.hi + 1),
+            key=lambda a: (
+                self.hits(local, a) + 20 * self.hits(self.global_counts, a) / self.total
+                if method == "contextual_reward"
+                else self.hits(self.global_counts, a),
+                -abs(a - self.mid),
+                -a,
+            ),
+        )
 
 
 def metrics(errors: list[int]) -> dict[str, float]:
     mse = sum(e * e for e in errors) / len(errors)
-    return {"hit_at_1": sum(abs(e) <= 1 for e in errors) / len(errors), "mae": sum(abs(e) for e in errors) / len(errors), "mse": mse, "rmse": math.sqrt(mse)}
+    return {
+        "hit_at_1": sum(abs(e) <= 1 for e in errors) / len(errors),
+        "mae": sum(abs(e) for e in errors) / len(errors),
+        "mse": mse,
+        "rmse": math.sqrt(mse),
+    }
 
 
 def evaluate(rows: list[Draw], game: str, holdout: int = 50) -> dict[str, Any]:
@@ -219,11 +308,41 @@ def evaluate(rows: list[Draw], game: str, holdout: int = 50) -> dict[str, Any]:
             per_position.append(metrics(errors))
             full = [r[2][pos] for r in rows]
             predictions[method].append(Policy(full, lo, hi).predict(full[-1], method))
-        scores[method] = {**metrics([e for draw in by_draw for e in draw]), "all_positions_hit": sum(all(abs(e) <= 1 for e in draw) for draw in by_draw) / holdout, "positions": per_position}
+        scores[method] = {
+            **metrics([e for draw in by_draw for e in draw]),
+            "all_positions_hit": sum(all(abs(e) <= 1 for e in draw) for draw in by_draw)
+            / holdout,
+            "positions": per_position,
+        }
     next_values = predictions["contextual_reward"]
-    legal_ticket = game not in ("mini", "loto6", "loto7") or all(a < b for a, b in pairwise(next_values))
-    result = {"game": game, "rows": len(rows), "train_rows": len(train), "holdout_rows": holdout, "as_of_draw": rows[-1][0], "as_of_date": rows[-1][1].isoformat(), "next_draw_no": rows[-1][0] + 1, "data_sha256": fingerprint(rows), "predictions": predictions, "metrics": scores, "primary_legal_ticket": legal_ticket}
-    result["prediction_sha256"] = hashlib.sha256(json.dumps({"game": game, "as_of_draw": result["as_of_draw"], "data_sha256": result["data_sha256"], "predictions": predictions}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    legal_ticket = game not in ("mini", "loto6", "loto7") or all(
+        a < b for a, b in pairwise(next_values)
+    )
+    result = {
+        "game": game,
+        "rows": len(rows),
+        "train_rows": len(train),
+        "holdout_rows": holdout,
+        "as_of_draw": rows[-1][0],
+        "as_of_date": rows[-1][1].isoformat(),
+        "next_draw_no": rows[-1][0] + 1,
+        "data_sha256": fingerprint(rows),
+        "predictions": predictions,
+        "metrics": scores,
+        "primary_legal_ticket": legal_ticket,
+    }
+    result["prediction_sha256"] = hashlib.sha256(
+        json.dumps(
+            {
+                "game": game,
+                "as_of_draw": result["as_of_draw"],
+                "data_sha256": result["data_sha256"],
+                "predictions": predictions,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
     return result
 
 
@@ -242,22 +361,40 @@ def main() -> int:
         try:
             result = evaluate(choose(candidates[game], game), game, args.holdout)
             results[game] = {"status": "PREDICTED", **result}
-            print(game, result["next_draw_no"], result["predictions"]["contextual_reward"], flush=True)
+            print(
+                game,
+                result["next_draw_no"],
+                result["predictions"]["contextual_reward"],
+                flush=True,
+            )
         except ValueError as exc:
             results[game] = {"status": "BLOCKED", "reason": str(exc)}
             print(game, "BLOCKED", str(exc), flush=True)
             for path in candidates[game]:
                 print("INPUT_CANDIDATE", path, flush=True)
-    report = {"method": "full_feedback_contextual_reward_v1", "games": results, "warning": "Research position predictions, not guaranteed winnings or validated betting tickets."}
+    report = {
+        "method": "full_feedback_contextual_reward_v1",
+        "games": results,
+        "warning": "Research position predictions, not guaranteed winnings or validated betting tickets.",
+    }
     with (args.out / "predictions.json").open("x", encoding="utf-8") as stream:
         json.dump(report, stream, indent=2, allow_nan=False)
-    with (args.out / "predictions.csv").open("x", encoding="utf-8", newline="") as stream:
+    with (args.out / "predictions.csv").open(
+        "x", encoding="utf-8", newline=""
+    ) as stream:
         writer = csv.writer(stream)
         writer.writerow(("game", "next_draw_no", "position", *METHODS))
         for game, result in results.items():
             if result["status"] == "PREDICTED":
                 for pos in range(SPECS[game][0]):
-                    writer.writerow((game, result["next_draw_no"], pos + 1, *(result["predictions"][m][pos] for m in METHODS)))
+                    writer.writerow(
+                        (
+                            game,
+                            result["next_draw_no"],
+                            pos + 1,
+                            *(result["predictions"][m][pos] for m in METHODS),
+                        )
+                    )
     return 0 if all(r["status"] == "PREDICTED" for r in results.values()) else 2
 
 
