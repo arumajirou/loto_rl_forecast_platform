@@ -9,7 +9,7 @@ BRANCH=feat/rl00-02-foundation
 ROOT=/mnt/e/env/ts/loto_rl_forecast_platform
 STATE="$HOME/.local/state/loto-rl-dev"
 EXPECTED="${1:?supply verified commit}"
-SNAPSHOT="${2:-rl-public-v1}"
+SNAPSHOT="${2:-rl-expanded-v1}"
 [[ "$EXPECTED" =~ ^[a-f0-9]{40}$ && "$SNAPSHOT" =~ ^[A-Za-z0-9_.-]{1,80}$ ]]
 mkdir -p "$STATE/catalog"
 RID="catalog-$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -51,6 +51,7 @@ timeout 12m uv sync --locked
 STEP=collect
 # No authentication headers, weights, or remote code. SQLite remains outside Git.
 timeout --kill-after=30s 70m uv run --locked --no-sync python - "$STATE/catalog/catalog.sqlite" "$SNAPSHOT" "$OUT" <<'PY'
+import csv
 import hashlib
 import json
 import sys
@@ -59,12 +60,14 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
-from loto_rl.catalog import CatalogError, Deferred, collect, connect, fetch, records, summary
+from loto_rl.catalog import EXPANDED_FIRST, FIRST, CatalogError, Deferred, collect, connect, fetch, records, summary
 from loto_rl.classify import classify
 
 
 def run(db_path, snapshot, out, transport=fetch, clock=time.monotonic, sleep=time.sleep):
     last = None
+    expanded = snapshot.startswith("rl-expanded-")
+    initial_url = EXPANDED_FIRST if expanded else FIRST
 
     def paced(url, timeout):
         nonlocal last
@@ -74,13 +77,18 @@ def run(db_path, snapshot, out, transport=fetch, clock=time.monotonic, sleep=tim
         return transport(url, timeout)
 
     state = "CATALOG_PARTIAL"
+    reason = None
     with closing(connect(db_path)) as db:
+        if expanded and not summary(db, "rl-public-v1")["complete"]:
+            raise RuntimeError("Original catalog is incomplete")
         for _ in range(12):
             try:
-                result = collect(db, snapshot, max_pages=100, budget=300, transport=paced)
-            except Deferred:
+                result = collect(db, snapshot, initial_url=initial_url, max_pages=100, budget=300, transport=paced)
+            except Deferred as exc:
+                reason = str(exc)
                 break
-            except CatalogError:
+            except CatalogError as exc:
+                reason = str(exc)
                 state = "CATALOG_FAILED"
                 break
             print(json.dumps(result, sort_keys=True), flush=True)
@@ -93,6 +101,12 @@ def run(db_path, snapshot, out, transport=fetch, clock=time.monotonic, sleep=tim
         rows = records(db, snapshot)
         if len(rows) != result["records"]:
             raise RuntimeError("Record count mismatch")
+        comparison = {}
+        if expanded:
+            original = {row[0] for row in db.execute("SELECT DISTINCT model_id FROM models WHERE snapshot=?", ("rl-public-v1",))}
+            observed = {row["model_id"] for row in rows}
+            pinned = {row["model_id"] for row in rows if row["revision"]}
+            comparison = {"original_models": len(original), "overlap": len(original & observed), "newly_observed": len(observed - original), "original_not_observed": len(original - observed), "original_with_revision": len(original & pinned), "pinned_models": len(pinned), "comparison_complete": bool(result["complete"])}
         categories = Counter()
         hints = Counter()
         with (out / "metadata.jsonl").open("x", encoding="utf-8") as meta, (out / "screening.jsonl").open("x", encoding="utf-8") as screen:
@@ -104,10 +118,22 @@ def run(db_path, snapshot, out, transport=fetch, clock=time.monotonic, sleep=tim
                 hints.update(item["hints"])
                 meta.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n")
                 screen.write(json.dumps(item, sort_keys=True, ensure_ascii=False) + "\n")
-    report = {"state": state, "snapshot": snapshot, "pages": result["pages"], "models": result["models"], "records": result["records"], "missing_revision": result["missing_revision"], "complete": bool(result["complete"]), "not_before": result["not_before"], "categories": dict(categories), "hints": dict(hints)}
+        fields = ("model_id", "revision", "pipeline_tag", "library_name", "license", "downloads", "likes", "created_at", "last_modified", "gated", "metadata_hash", "retrieved_at", "snapshot_id")
+        with (out / "metadata.csv").open("x", encoding="utf-8", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=fields, extrasaction="ignore")
+            writer.writeheader()
+            # Spreadsheet formula protection; JSONL retains exact values.
+            def csv_cell(value):
+                if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+                    return "'" + value
+                return value
+            writer.writerows({k: csv_cell(row.get(k)) for k in fields} for row in rows)
+    report = {"reason": reason, "request_mode": "expanded" if expanded else "basic", "comparison": comparison, "missing_license": sum(not row["license"] for row in rows), "state": state, "snapshot": snapshot, "pages": result["pages"], "models": result["models"], "records": result["records"], "missing_revision": result["missing_revision"], "complete": bool(result["complete"]), "not_before": result["not_before"], "categories": dict(categories), "hints": dict(hints)}
     for name in ("metadata", "screening"):
         with (out / f"{name}.jsonl").open("rb") as file:
             report[name + "_sha256"] = hashlib.file_digest(file, "sha256").hexdigest()
+    with (out / "metadata.csv").open("rb") as file:
+        report["csv_sha256"] = hashlib.file_digest(file, "sha256").hexdigest()
     (out / "summary.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(report, sort_keys=True), flush=True)
     return report
@@ -125,9 +151,9 @@ import sys
 from pathlib import Path
 r = json.loads(Path(sys.argv[1]).read_text())
 lines = ["# Public RL catalog observation", "", f"Input commit: {sys.argv[3]} <!-- pragma: allowlist secret -->", "", "Metadata-only observation, not a runtime certification."]
-for k in ("state", "snapshot", "pages", "models", "records", "missing_revision", "complete", "not_before", "categories", "hints"):
+for k in ("request_mode", "comparison", "missing_license", "reason", "state", "snapshot", "pages", "models", "records", "missing_revision", "complete", "not_before", "categories", "hints"):
     lines.append(f"- {k}: {r[k]}")
-for k in ("metadata_sha256", "screening_sha256"):
+for k in ("metadata_sha256", "screening_sha256", "csv_sha256"):
     lines.append(f"- {k}: {r[k]} <!-- pragma: allowlist secret -->")
 lines += ["", "Raw SQLite, JSONL and logs remain local. Independent review: PENDING."]
 Path(sys.argv[2]).write_text("\n".join(lines) + "\n", encoding="utf-8")
