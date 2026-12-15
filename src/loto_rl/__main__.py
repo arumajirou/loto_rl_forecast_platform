@@ -29,7 +29,13 @@ def main() -> int:
                 result = summary(db, a.snapshot)
             else:
                 for row in records(db, a.snapshot):
-                    print(json.dumps(classify(row) if a.command == "classify" else row, ensure_ascii=False, sort_keys=True))
+                    print(
+                        json.dumps(
+                            classify(row) if a.command == "classify" else row,
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        )
+                    )
                 return 0
             print(json.dumps(result, sort_keys=True))
             return 0 if result["complete"] else 75
@@ -37,7 +43,10 @@ def main() -> int:
         print(f"DEFERRED: {exc}", file=sys.stderr)
         return 75
     except (CatalogError, OSError):
-        print("FAILED: catalog or local storage error; inspect checkpoint", file=sys.stderr)
+        print(
+            "FAILED: catalog or local storage error; inspect checkpoint",
+            file=sys.stderr,
+        )
         return 1
 
 

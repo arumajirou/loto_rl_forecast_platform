@@ -11,10 +11,19 @@ def classify(record: dict[str, Any]) -> dict[str, Any]:
         hints.append("forecasting tag; inspect pinned card and interface")
     if "stable-baselines3" in tags or record.get("library_name") == "stable-baselines3":
         hints.append("SB3 metadata; observation/action spaces not established")
-    if "reinforcement-learning" in tags or record.get("pipeline_tag") == "reinforcement-learning":
+    if (
+        "reinforcement-learning" in tags
+        or record.get("pipeline_tag") == "reinforcement-learning"
+    ):
         hints.append("RL task metadata; does not establish forecasting")
     missing = [k for k in ("revision", "license") if not record.get(k)]
-    missing += ["pinned_card", "observation_space", "action_space", "artifact_format", "runtime_evidence"]
+    missing += [
+        "pinned_card",
+        "observation_space",
+        "action_space",
+        "artifact_format",
+        "runtime_evidence",
+    ]
     return {
         "model_id": record["model_id"],
         "revision": record.get("revision"),

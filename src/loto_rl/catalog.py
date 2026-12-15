@@ -67,7 +67,9 @@ def fetch(url: str, timeout: float) -> Page:
     validate_url(url)
     opener = build_opener(NoRedirect())
     try:
-        with opener.open(Request(url, headers={"Accept": "application/json"}), timeout=timeout) as r:
+        with opener.open(
+            Request(url, headers={"Accept": "application/json"}), timeout=timeout
+        ) as r:
             body = r.read(MAX_BYTES + 1)
             if len(body) > MAX_BYTES:
                 raise CatalogError("RESPONSE_TOO_LARGE")
@@ -86,7 +88,9 @@ def fetch(url: str, timeout: float) -> Page:
 
 
 def next_url(current: str, link: str) -> str | None:
-    matches = re.findall(r'<([^>]+)>\s*;\s*rel\s*=\s*"?next"?(?=\s*[,;]|\s*$)', link, re.IGNORECASE)
+    matches = re.findall(
+        r'<([^>]+)>\s*;\s*rel\s*=\s*"?next"?(?=\s*[,;]|\s*$)', link, re.IGNORECASE
+    )
     if len(matches) > 1:
         raise CatalogError("MULTIPLE_NEXT_LINKS")
     if matches:
@@ -97,7 +101,9 @@ def next_url(current: str, link: str) -> str | None:
 
 
 def canonical(obj: Any) -> str:
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return json.dumps(
+        obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
 
 
 def digest(value: str) -> str:
@@ -118,7 +124,11 @@ def normalize(obj: Any) -> dict[str, Any]:
     if revision and not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
         revision = None
     tags = obj.get("tags")
-    tags = sorted({x for x in tags if isinstance(x, str)}) if isinstance(tags, list) else []
+    tags = (
+        sorted({x for x in tags if isinstance(x, str)})
+        if isinstance(tags, list)
+        else []
+    )
     card = obj.get("cardData")
     license_ = text_field(card.get("license")) if isinstance(card, dict) else None
     licenses = sorted({t.split(":", 1)[1] for t in tags if t.startswith("license:")})
@@ -132,11 +142,15 @@ def normalize(obj: Any) -> dict[str, Any]:
         "tags": tags,
         "license": license_,
         "license_tags": licenses,
-        "downloads": obj.get("downloads") if type(obj.get("downloads")) is int else None,
+        "downloads": obj.get("downloads")
+        if type(obj.get("downloads")) is int
+        else None,
         "likes": obj.get("likes") if type(obj.get("likes")) is int else None,
         "created_at": text_field(obj.get("createdAt")),
         "last_modified": text_field(obj.get("lastModified")),
-        "gated": obj.get("gated") if isinstance(obj.get("gated"), (bool, str)) else None,
+        "gated": obj.get("gated")
+        if isinstance(obj.get("gated"), (bool, str))
+        else None,
     }
 
 
@@ -188,11 +202,19 @@ def collect(
     clock: Callable[[], float] = time.time,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", snapshot) or max_pages < 1 or budget <= 0 or request_timeout <= 0:
+    if (
+        not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", snapshot)
+        or max_pages < 1
+        or budget <= 0
+        or request_timeout <= 0
+    ):
         raise CatalogError("INVALID_ARGUMENT")
     deadline = clock() + budget
     with db:
-        db.execute("INSERT OR IGNORE INTO snapshots(id,next_url,started) VALUES(?,?,?)", (snapshot, FIRST, clock()))
+        db.execute(
+            "INSERT OR IGNORE INTO snapshots(id,next_url,started) VALUES(?,?,?)",
+            (snapshot, FIRST, clock()),
+        )
     for _ in range(max_pages):
         row = db.execute("SELECT * FROM snapshots WHERE id=?", (snapshot,)).fetchone()
         if row["complete"]:
@@ -201,7 +223,9 @@ def collect(
             raise Deferred("RESUME_LATER")
         url = validate_url(row["next_url"])
         marker = digest(url)
-        if db.execute("SELECT 1 FROM visited WHERE snapshot=? AND url_hash=?", (snapshot, marker)).fetchone():
+        if db.execute(
+            "SELECT 1 FROM visited WHERE snapshot=? AND url_hash=?", (snapshot, marker)
+        ).fetchone():
             raise CatalogError("CURSOR_CYCLE")
         try:
             for attempt in range(3):
@@ -216,7 +240,10 @@ def collect(
                 else:
                     if page.status == 429:
                         with db:
-                            db.execute("UPDATE snapshots SET not_before=? WHERE id=?", (clock() + delay(page.retry_after, clock()), snapshot))
+                            db.execute(
+                                "UPDATE snapshots SET not_before=? WHERE id=?",
+                                (clock() + delay(page.retry_after, clock()), snapshot),
+                            )
                         raise Deferred("RATE_LIMIT")
                     if 200 <= page.status < 300:
                         break
@@ -232,32 +259,76 @@ def collect(
                 raise CatalogError("INVALID_PAGE")
             models = [normalize(item) for item in page.payload]
             following = next_url(url, page.link)
-            if following is not None and (digest(following) == marker or db.execute("SELECT 1 FROM visited WHERE snapshot=? AND url_hash=?", (snapshot, digest(following))).fetchone()):
+            if following is not None and (
+                digest(following) == marker
+                or db.execute(
+                    "SELECT 1 FROM visited WHERE snapshot=? AND url_hash=?",
+                    (snapshot, digest(following)),
+                ).fetchone()
+            ):
                 raise CatalogError("CURSOR_CYCLE")
             with db:
                 # A stale worker cannot overwrite a later cursor.
-                changed = db.execute("UPDATE snapshots SET next_url=?, pages=pages+1, complete=?, not_before=0, finished=? WHERE id=? AND next_url=?", (following, int(following is None), clock() if following is None else None, snapshot, url)).rowcount
+                changed = db.execute(
+                    "UPDATE snapshots SET next_url=?, pages=pages+1, complete=?, not_before=0, finished=? WHERE id=? AND next_url=?",
+                    (
+                        following,
+                        int(following is None),
+                        clock() if following is None else None,
+                        snapshot,
+                        url,
+                    ),
+                ).rowcount
                 if changed != 1:
                     raise CatalogError("CONCURRENT_CURSOR_CHANGE")
                 db.execute("INSERT INTO visited VALUES(?,?)", (snapshot, marker))
                 for model in models:
                     payload = canonical(model)
-                    db.execute("INSERT OR IGNORE INTO models VALUES(?,?,?,?,?,?)", (snapshot, model["model_id"], model["revision"] or "", payload, digest(payload), clock()))
+                    db.execute(
+                        "INSERT OR IGNORE INTO models VALUES(?,?,?,?,?,?)",
+                        (
+                            snapshot,
+                            model["model_id"],
+                            model["revision"] or "",
+                            payload,
+                            digest(payload),
+                            clock(),
+                        ),
+                    )
         except CatalogError as exc:
             with db:
-                db.execute("INSERT INTO errors VALUES(?,?,?)", (snapshot, clock(), str(exc)))
+                db.execute(
+                    "INSERT INTO errors VALUES(?,?,?)", (snapshot, clock(), str(exc))
+                )
             raise
     return summary(db, snapshot)
 
 
 def summary(db: sqlite3.Connection, snapshot: str) -> dict[str, Any]:
-    state = db.execute("SELECT pages,complete,started,finished,not_before FROM snapshots WHERE id=?", (snapshot,)).fetchone()
+    state = db.execute(
+        "SELECT pages,complete,started,finished,not_before FROM snapshots WHERE id=?",
+        (snapshot,),
+    ).fetchone()
     if state is None:
         raise CatalogError("UNKNOWN_SNAPSHOT")
-    count = db.execute("SELECT COUNT(*) AS records,COUNT(DISTINCT model_id) AS models,COALESCE(SUM(revision=''),0) AS missing_revision FROM models WHERE snapshot=?", (snapshot,)).fetchone()
+    count = db.execute(
+        "SELECT COUNT(*) AS records,COUNT(DISTINCT model_id) AS models,COALESCE(SUM(revision=''),0) AS missing_revision FROM models WHERE snapshot=?",
+        (snapshot,),
+    ).fetchone()
     return {"snapshot": snapshot, **dict(state), **dict(count)}
 
 
 def records(db: sqlite3.Connection, snapshot: str) -> list[dict[str, Any]]:
     summary(db, snapshot)
-    return [dict(json.loads(row["payload"]), metadata_hash=row["metadata_hash"], retrieved_at=datetime.fromtimestamp(row["retrieved"], UTC).isoformat(), snapshot_id=snapshot) for row in db.execute("SELECT payload,metadata_hash,retrieved FROM models WHERE snapshot=? ORDER BY model_id,revision", (snapshot,))]
+    return [
+        dict(
+            json.loads(row["payload"]),
+            metadata_hash=row["metadata_hash"],
+            retrieved_at=datetime.fromtimestamp(row["retrieved"], UTC).isoformat(),
+            snapshot_id=snapshot,
+        )
+        for row in db.execute(
+            "SELECT payload,metadata_hash,retrieved FROM models WHERE snapshot=? ORDER BY model_id,revision",
+            (snapshot,),
+        )
+    ]
