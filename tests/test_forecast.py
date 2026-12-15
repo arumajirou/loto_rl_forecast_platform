@@ -7,7 +7,14 @@ from loto_rl.forecast import METHODS, SPECS, Policy, bounds, evaluate, load, met
 
 def rows_for(game):
     count, _ = SPECS[game]
-    return [(i + 1, date(2020, 1, 1) + timedelta(days=i), tuple(bounds(game, p)[0] + i % 3 for p in range(count))) for i in range(110)]
+    return [
+        (
+            i + 1,
+            date(2020, 1, 1) + timedelta(days=i),
+            tuple(bounds(game, p)[0] + i % 3 for p in range(count)),
+        )
+        for i in range(110)
+    ]
 
 
 @pytest.mark.parametrize("game", SPECS)
@@ -34,7 +41,9 @@ def test_reward_and_metrics():
 
 def test_loader(tmp_path):
     path = tmp_path / "numbers3.csv"
-    path.write_text("draw_no,draw_date,d1,d2,d3\n2,2020-01-02,1,2,3\n1,2020-01-01,0,1,2\n")
+    path.write_text(
+        "draw_no,draw_date,d1,d2,d3\n2,2020-01-02,1,2,3\n1,2020-01-01,0,1,2\n"
+    )
     assert load(path, "numbers3")[0][2] == (0, 1, 2)
     path.write_text("draw_no,draw_date,d1,d2,d3\n1,2020-01-01,0,1,10\n")
     with pytest.raises(ValueError, match="OUT_OF_RANGE"):
@@ -60,7 +69,9 @@ def test_discovery_and_cli(tmp_path, monkeypatch):
         writer.writerow(("draw_no", "draw_date", "d1", "d2", "d3"))
         writer.writerows((n, d.isoformat(), *v) for n, d, v in rows_for("numbers3"))
     out = tmp_path / "out"
-    monkeypatch.setattr(sys, "argv", ["forecast", "--data-root", str(data), "--out", str(out)])
+    monkeypatch.setattr(
+        sys, "argv", ["forecast", "--data-root", str(data), "--out", str(out)]
+    )
     assert main() == 2
     result = json.loads((out / "predictions.json").read_text())["games"]
     assert result["numbers3"]["status"] == "PREDICTED"
@@ -81,7 +92,11 @@ def test_cp932_raw_input(tmp_path, game):
         columns = ["抽選数字"] if digits else [f"本数字{i + 1}" for i in range(count)]
         writer.writerow(["回号", "抽せん日", *columns])
         for n, d, values in history:
-            fields = ["".join(map(str, values)).lstrip("0") or "0"] if digits else list(values)
+            fields = (
+                ["".join(map(str, values)).lstrip("0") or "0"]
+                if digits
+                else list(values)
+            )
             writer.writerow([f"第{n}回", d.strftime("%Y/%m/%d"), *fields])
     assert load(path, game) == history
     assert evaluate(load(path, game), game)["next_draw_no"] == 111
@@ -127,7 +142,9 @@ def test_blank_game_canonical_input(tmp_path, game):
     history = rows_for(game)
     with path.open("w", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(["game", "draw_no", "draw_date", *(f"d{i + 1}" for i in range(count))])
+        writer.writerow(
+            ["game", "draw_no", "draw_date", *(f"d{i + 1}" for i in range(count))]
+        )
         writer.writerows(("", n, d.isoformat(), *v) for n, d, v in history)
     assert load(path, game) == history
     wrong_name = tmp_path / "unknown.csv"
@@ -139,14 +156,23 @@ def test_blank_game_canonical_input(tmp_path, game):
         load(path, game)
 
 
-@pytest.mark.parametrize("value,count,expected", [('="012"', 3, (0, 1, 2)), ("'0123", 4, (0, 1, 2, 3)), ("0-1-2", 3, (0, 1, 2)), ("0 1 2 3", 4, (0, 1, 2, 3)), ("００１", 3, (0, 0, 1))])
+@pytest.mark.parametrize(
+    "value,count,expected",
+    [
+        ('="012"', 3, (0, 1, 2)),
+        ("'0123", 4, (0, 1, 2, 3)),
+        ("0-1-2", 3, (0, 1, 2)),
+        ("0 1 2 3", 4, (0, 1, 2, 3)),
+        ("００１", 3, (0, 0, 1)),
+    ],
+)
 def test_digit_text_literals(value, count, expected):
     from loto_rl.forecast import parse_digits
 
     assert parse_digits(value, count) == expected
 
 
-@pytest.mark.parametrize("value", ['=1+2', '="123"+1', "1234", "1-23", "abc123", ""])
+@pytest.mark.parametrize("value", ["=1+2", '="123"+1', "1234", "1-23", "abc123", ""])
 def test_unsafe_or_invalid_digit_literal(value):
     from loto_rl.forecast import parse_digits
 
