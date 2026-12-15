@@ -10,6 +10,7 @@ import math
 import os
 from collections import Counter, defaultdict
 from datetime import date, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -48,11 +49,11 @@ def load(path: Path, game: str) -> list[Draw]:
                 lo, hi = bounds(game, i)
                 if not lo <= value <= hi:
                     raise ValueError("OUT_OF_RANGE")
-            if game in ("mini", "loto6", "loto7") and any(a >= b for a, b in zip(values, values[1:], strict=False)):
+            if game in ("mini", "loto6", "loto7") and any(a >= b for a, b in pairwise(values)):
                 raise ValueError("UNORDERED_DRAW")
             rows.append((number, when, values))
     rows.sort()
-    if any(b[0] != a[0] + 1 or b[1] <= a[1] for a, b in zip(rows, rows[1:], strict=False)):
+    if any(b[0] != a[0] + 1 or b[1] <= a[1] for a, b in pairwise(rows)):
         raise ValueError("DRAW_GAP_DUPLICATE_OR_DATE_ORDER")
     return rows
 
@@ -95,7 +96,7 @@ class Policy:
         self.lo, self.hi = lo, hi
         self.global_counts = Counter(history)
         self.context: dict[int, Counter[int]] = defaultdict(Counter)
-        for previous, actual in zip(history, history[1:], strict=False):
+        for previous, actual in pairwise(history):
             self.context[self.bucket(previous)][actual] += 1
         self.mid = (lo + hi) / 2
         self.total = len(history)
@@ -148,7 +149,7 @@ def evaluate(rows: list[Draw], game: str, holdout: int = 50) -> dict[str, Any]:
             predictions[method].append(Policy(full, lo, hi).predict(full[-1], method))
         scores[method] = {**metrics([e for draw in by_draw for e in draw]), "all_positions_hit": sum(all(abs(e) <= 1 for e in draw) for draw in by_draw) / holdout, "positions": per_position}
     next_values = predictions["contextual_reward"]
-    legal_ticket = game not in ("mini", "loto6", "loto7") or all(a < b for a, b in zip(next_values, next_values[1:], strict=False))
+    legal_ticket = game not in ("mini", "loto6", "loto7") or all(a < b for a, b in pairwise(next_values))
     result = {"game": game, "rows": len(rows), "train_rows": len(train), "holdout_rows": holdout, "as_of_draw": rows[-1][0], "as_of_date": rows[-1][1].isoformat(), "next_draw_no": rows[-1][0] + 1, "data_sha256": fingerprint(rows), "predictions": predictions, "metrics": scores, "primary_legal_ticket": legal_ticket}
     result["prediction_sha256"] = hashlib.sha256(json.dumps({"game": game, "as_of_draw": result["as_of_draw"], "data_sha256": result["data_sha256"], "predictions": predictions}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return result
