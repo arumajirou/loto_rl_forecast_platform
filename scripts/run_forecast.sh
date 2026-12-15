@@ -17,6 +17,10 @@ mkdir "$OUT"
 STEP=preflight
 finish() { rc=$?; printf '%s\n' "$rc" > "$OUT/exitcode.txt"; printf 'STEP=%s\nEXIT_CODE=%s\nOUT=%s\n' "$STEP" "$rc" "$OUT"; }
 trap finish EXIT
+exec > >(tee "$OUT/run.log") 2>&1
+exec </dev/null
+# Separate timed subprocesses from terminal job control.
+bounded() { setsid --wait timeout --kill-after=30s "$@" </dev/null; }
 exec 9>>"$STATE/bootstrap.lock"
 flock -n -x 9 || { echo 'BLOCKED: existing writer'; exit 75; }
 cd "$ROOT"
@@ -24,7 +28,7 @@ cd "$ROOT"
 [[ -z "$(git status --porcelain --untracked-files=all)" ]]
 [[ "$(git remote get-url origin)" == "git@github.com:$REPO.git" || "$(git remote get-url origin)" == "https://github.com/$REPO.git" ]]
 [[ -d "$DATA" ]]
-api() { timeout 30s gh api "$1" --jq "$2"; }
+api() { bounded 30s gh api "$1" --jq "$2"; }
 gate() {
     [[ "$(api user .login)" == arumajirou ]]
     [[ "$(api "repos/$REPO" .private)" == true ]]
@@ -37,20 +41,24 @@ MAIN="$(api "repos/$REPO/branches/main" .commit.sha)"
 SCANNER="$(cat "$STATE/scanner-path.txt")"
 [[ -x "$SCANNER" && "$(realpath "$SCANNER")" == "$STATE/"* && "$("$SCANNER" --version)" == 1.5.0 ]]
 STEP=quality
+echo "STEP=$STEP"
 git worktree add --detach "$OUT/worktree" "$EXPECTED"
 cd "$OUT/worktree"
-timeout 8m uv lock --check
-timeout 12m uv sync --locked
-timeout 5m uv run --locked --no-sync ruff format src tests
-timeout 5m uv run --locked --no-sync ruff check .
-timeout 5m uv run --locked --no-sync ruff format --check .
-timeout 5m uv run --locked --no-sync mypy src
-timeout 10m uv run --locked --no-sync pytest -q --cov=loto_rl --junitxml="$OUT/pytest.xml"
+bounded 8m uv lock --check
+bounded 12m uv sync --locked
+bounded 5m uv run --locked --no-sync ruff format src tests
+bounded 5m uv run --locked --no-sync ruff check .
+bounded 5m uv run --locked --no-sync ruff format --check .
+bounded 5m uv run --locked --no-sync mypy src
+echo "STEP=pytest"
+bounded 10m uv run --locked --no-sync pytest -v --cov=loto_rl --junitxml="$OUT/pytest.xml"
 STEP=predict
+echo "STEP=$STEP"
 RC=0
-timeout 10m uv run --locked --no-sync python -m loto_rl.forecast --data-root "$DATA" --out "$OUT" || RC=$?
+bounded 10m uv run --locked --no-sync python -m loto_rl.forecast --data-root "$DATA" --out "$OUT" || RC=$?
 [[ "$RC" == 0 || "$RC" == 2 ]]
 STEP=evidence
+echo "STEP=$STEP"
 mkdir -p docs/evidence
 EVIDENCE="docs/evidence/$RID.md"
 python3 - "$OUT" "$EVIDENCE" "$EXPECTED" <<'PY'
@@ -80,12 +88,13 @@ while IFS= read -r path; do
 done < <(git diff --cached --name-only)
 TREE="$(git write-tree)"
 STEP=scan
+echo "STEP=$STEP"
 mkdir "$OUT/controls" "$OUT/scan-tree"
 printf '%s\n' '-----BEGIN '"PRIVATE KEY-----" > "$OUT/controls/positive.txt"
 printf '%s\n' 'ordinary example text' > "$OUT/controls/negative.txt"
 (cd "$OUT/controls"; "$SCANNER" scan --all-files positive.txt > "$OUT/positive.json"; "$SCANNER" scan --all-files negative.txt > "$OUT/negative.json")
 git archive "$TREE" | tar -xf - -C "$OUT/scan-tree"
-(cd "$OUT/scan-tree"; timeout 5m "$SCANNER" scan --all-files > "$OUT/scan.json")
+(cd "$OUT/scan-tree"; bounded 5m "$SCANNER" scan --all-files > "$OUT/scan.json")
 python3 - "$OUT" <<'PY'
 import json
 import sys
@@ -98,12 +107,13 @@ if count('positive.json') < 1 or count('negative.json') or count('scan.json'):
 print('SECRET_FINDINGS=0')
 PY
 STEP=delivery
+echo "STEP=$STEP"
 gate
 [[ "$(api "repos/$REPO/branches/main" .commit.sha)" == "$MAIN" ]]
 git commit -m "research: record local next-draw forecast"
 NEW="$(git rev-parse HEAD)"
 [[ "$(git rev-parse HEAD^{tree})" == "$TREE" ]]
-timeout 2m git push origin "HEAD:refs/heads/$BRANCH"
+bounded 2m git push origin "HEAD:refs/heads/$BRANCH"
 [[ "$(api "repos/$REPO/branches/$BRANCH" .commit.sha)" == "$NEW" ]]
 [[ "$(api "repos/$REPO/branches/main" .commit.sha)" == "$MAIN" ]]
 STEP=complete
