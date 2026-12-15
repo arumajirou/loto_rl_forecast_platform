@@ -31,8 +31,12 @@ EXPANDED_FIELDS = (
     "lastModified",
     "gated",
 )
-EXPANDED_FIRST = API + "?" + urlencode(
-    {"pipeline_tag": TAG, "limit": 100, "expand": EXPANDED_FIELDS}, doseq=True
+EXPANDED_FIRST = (
+    API
+    + "?"
+    + urlencode(
+        {"pipeline_tag": TAG, "limit": 100, "expand": EXPANDED_FIELDS}, doseq=True
+    )
 )
 MAX_BYTES = 8 * 1024 * 1024
 
