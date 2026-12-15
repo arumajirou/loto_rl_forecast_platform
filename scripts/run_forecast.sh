@@ -10,6 +10,8 @@ ROOT=/mnt/e/env/ts/loto_rl_forecast_platform
 STATE="$HOME/.local/state/loto-rl-dev"
 EXPECTED="${1:?supply verified commit}"
 DATA="${2:-/mnt/e/env/ts/loto_forecast_platform}"
+MODE="${3:-historical}"
+[[ "$MODE" == historical || "$MODE" == refresh ]]
 mkdir -p "$STATE"
 RID="forecast-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 OUT="$STATE/$RID"
@@ -52,6 +54,14 @@ bounded 5m uv run --locked --no-sync ruff format --check .
 bounded 5m uv run --locked --no-sync mypy src
 echo "STEP=pytest"
 bounded 10m uv run --locked --no-sync pytest -v --cov=loto_rl --junitxml="$OUT/pytest.xml"
+if [[ "$MODE" == refresh ]]; then
+    STEP=refresh
+    echo "STEP=$STEP"
+    REFRESH_RC=0
+    bounded 15m uv run --locked --no-sync python -m loto_rl.refresh --source "$DATA" --out "$OUT/fresh" || REFRESH_RC=$?
+    [[ "$REFRESH_RC" == 0 || "$REFRESH_RC" == 2 ]]
+    DATA="$OUT/fresh/accepted"
+fi
 STEP=predict
 echo "STEP=$STEP"
 RC=0
@@ -68,6 +78,15 @@ from pathlib import Path
 out, evidence, sha = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 report = json.loads((out / 'predictions.json').read_text())
 lines = ['# Local next-draw forecast', '', f'Input commit: {sha} <!-- pragma: allowlist secret -->', '', 'CPU contextual reward policy; fixed last-50 holdout. Independent review: PENDING. Not certified for prospective performance.', 'Quality checks: PASS.']
+freshness = out / 'fresh' / 'freshness.json'
+if freshness.is_file():
+    fresh = json.loads(freshness.read_text())
+    lines.extend(['', '## Input refresh', f'- status: {fresh["status"]}', f'- observed_at: {fresh["observed_at"]}', f'- source: {fresh["source"]}', '- official_crosscheck: PENDING'])
+    for game, item in fresh['games'].items():
+        lines.append(f'- {game}: ' + str({k: v for k, v in item.items() if not k.endswith('sha256')}))
+        for key, value in item.items():
+            if key.endswith('sha256'):
+                lines.append(f'- {game} {key}: {value} <!-- pragma: allowlist secret -->')
 for game, r in report['games'].items():
     lines.extend(['', f'## {game}', f'Status: {r["status"]}'])
     if r['status'] == 'PREDICTED':
@@ -84,7 +103,7 @@ git add -- "$EVIDENCE"
 [[ -z "$(git diff --name-only)" && -z "$(git ls-files --others --exclude-standard)" ]]
 git diff --cached --check
 while IFS= read -r path; do
-    case "$path" in src/loto_rl/forecast.py|tests/test_forecast.py|"$EVIDENCE") ;; *) echo "BLOCKED: unexpected changed path"; exit 1;; esac
+    case "$path" in src/loto_rl/forecast.py|tests/test_forecast.py|src/loto_rl/refresh.py|tests/test_refresh.py|"$EVIDENCE") ;; *) echo "BLOCKED: unexpected changed path"; exit 1;; esac
 done < <(git diff --cached --name-only)
 TREE="$(git write-tree)"
 STEP=scan
@@ -117,6 +136,8 @@ bounded 2m git push origin "HEAD:refs/heads/$BRANCH"
 [[ "$(api "repos/$REPO/branches/$BRANCH" .commit.sha)" == "$NEW" ]]
 [[ "$(api "repos/$REPO/branches/main" .commit.sha)" == "$MAIN" ]]
 STEP=complete
-if [[ "$RC" == 0 ]]; then echo STATUS=FORECAST_OUTPUT_PASS; else echo STATUS=FORECAST_PARTIAL_OR_BLOCKED; fi
+if [[ "$RC" == 0 && "$MODE" == refresh ]]; then
+    echo STATUS=REFRESHED_FORECAST_OUTPUT_UNCONFIRMED
+elif [[ "$RC" == 0 ]]; then echo STATUS=FORECAST_OUTPUT_PASS; else echo STATUS=FORECAST_PARTIAL_OR_BLOCKED; fi
 printf 'REMOTE_SHA=%s\nEVIDENCE=%s\nPREDICTIONS=%s/predictions.csv\n' "$NEW" "$EVIDENCE" "$OUT"
 exit "$RC"
