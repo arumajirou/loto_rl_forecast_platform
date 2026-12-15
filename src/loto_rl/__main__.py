@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -42,7 +43,7 @@ def main() -> int:
     except Deferred as exc:
         print(f"DEFERRED: {exc}", file=sys.stderr)
         return 75
-    except (CatalogError, OSError):
+    except (CatalogError, OSError, sqlite3.Error):
         print(
             "FAILED: catalog or local storage error; inspect checkpoint",
             file=sys.stderr,

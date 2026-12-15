@@ -176,8 +176,12 @@ CREATE TABLE IF NOT EXISTS errors (
 
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path, timeout=5)
-    db.row_factory = sqlite3.Row
-    db.executescript(SCHEMA)
+    try:
+        db.row_factory = sqlite3.Row
+        db.executescript(SCHEMA)
+    except BaseException:
+        db.close()
+        raise
     return db
 
 

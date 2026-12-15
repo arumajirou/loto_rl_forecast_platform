@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,16 @@ NEXT = API + "?cursor=two"
 LINK = f'<{NEXT}>; rel="next"'
 
 
+@pytest.fixture
+def db_factory():
+    with ExitStack() as stack:
+
+        def open_db(path):
+            return stack.enter_context(closing(connect(path)))
+
+        yield open_db
+
+
 def model(name="org/model"):
     return {
         "id": name,
@@ -29,9 +40,9 @@ def model(name="org/model"):
     }
 
 
-def test_resume_duplicate(tmp_path):
+def test_resume_duplicate(tmp_path, db_factory):
     path = tmp_path / "db"
-    db = connect(path)
+    db = db_factory(path)
     assert (
         collect(
             db,
@@ -42,7 +53,7 @@ def test_resume_duplicate(tmp_path):
         == 0
     )
     db.close()
-    db = connect(path)
+    db = db_factory(path)
 
     def last(url, timeout):
         assert url == NEXT
@@ -67,16 +78,16 @@ def test_resume_duplicate(tmp_path):
 
 
 @pytest.mark.parametrize("payload", [{}, [None], [{"id": "../../x"}]])
-def test_bad_page(tmp_path, payload):
-    db = connect(tmp_path / "db")
+def test_bad_page(tmp_path, payload, db_factory):
+    db = db_factory(tmp_path / "db")
     with pytest.raises(CatalogError):
         collect(db, "s", transport=lambda *_: Page(200, payload))
     assert summary(db, "s")["pages"] == 0
     assert summary(db, "s")["records"] == 0
 
 
-def test_cycle(tmp_path):
-    db = connect(tmp_path / "db")
+def test_cycle(tmp_path, db_factory):
+    db = db_factory(tmp_path / "db")
     with pytest.raises(CatalogError, match="CURSOR_CYCLE"):
         collect(
             db, "s", transport=lambda *_: Page(200, [model()], f'<{FIRST}>; rel="next"')
@@ -99,8 +110,8 @@ def test_allowlist(url):
         validate_url(url)
 
 
-def test_rate_limit(tmp_path):
-    db = connect(tmp_path / "db")
+def test_rate_limit(tmp_path, db_factory):
+    db = db_factory(tmp_path / "db")
     with pytest.raises(Deferred, match="RATE_LIMIT"):
         collect(
             db,
@@ -120,8 +131,8 @@ def test_rate_limit(tmp_path):
     )
 
 
-def test_transient(tmp_path):
-    db = connect(tmp_path / "db")
+def test_transient(tmp_path, db_factory):
+    db = db_factory(tmp_path / "db")
     calls = iter([Page(503), Page(502), Page(200, [model()])])
     assert (
         collect(db, "s", transport=lambda *_: next(calls), sleep=lambda _: None)[
@@ -131,8 +142,8 @@ def test_transient(tmp_path):
     )
 
 
-def test_retry_exhausted(tmp_path):
-    db = connect(tmp_path / "db")
+def test_retry_exhausted(tmp_path, db_factory):
+    db = db_factory(tmp_path / "db")
     calls = []
 
     def fail(*_):
@@ -145,8 +156,8 @@ def test_retry_exhausted(tmp_path):
     assert summary(db, "s")["pages"] == 0
 
 
-def test_rollback(tmp_path):
-    db = connect(tmp_path / "db")
+def test_rollback(tmp_path, db_factory):
+    db = db_factory(tmp_path / "db")
     db.execute(
         "CREATE TRIGGER reject BEFORE INSERT ON models BEGIN SELECT RAISE(ABORT,'test'); END"
     )
@@ -158,8 +169,8 @@ def test_rollback(tmp_path):
     assert collect(db, "s", transport=lambda *_: Page(200, [model()]))["complete"] == 1
 
 
-def test_classifier_never_certifies(tmp_path: Path):
-    db = connect(tmp_path / "db")
+def test_classifier_never_certifies(tmp_path: Path, db_factory):
+    db = db_factory(tmp_path / "db")
     collect(db, "s", transport=lambda *_: Page(200, [model()]))
     item = classify(records(db, "s")[0])
     assert item["category"] == "UNKNOWN"
