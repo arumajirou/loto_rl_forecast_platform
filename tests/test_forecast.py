@@ -7,7 +7,14 @@ from loto_rl.forecast import METHODS, SPECS, Policy, bounds, evaluate, load, met
 
 def rows_for(game):
     count, _ = SPECS[game]
-    return [(i + 1, date(2020, 1, 1) + timedelta(days=i), tuple(bounds(game, p)[0] + i % 3 for p in range(count))) for i in range(110)]
+    return [
+        (
+            i + 1,
+            date(2020, 1, 1) + timedelta(days=i),
+            tuple(bounds(game, p)[0] + i % 3 for p in range(count)),
+        )
+        for i in range(110)
+    ]
 
 
 @pytest.mark.parametrize("game", SPECS)
@@ -34,7 +41,9 @@ def test_reward_and_metrics():
 
 def test_loader(tmp_path):
     path = tmp_path / "numbers3.csv"
-    path.write_text("draw_no,draw_date,d1,d2,d3\n2,2020-01-02,1,2,3\n1,2020-01-01,0,1,2\n")
+    path.write_text(
+        "draw_no,draw_date,d1,d2,d3\n2,2020-01-02,1,2,3\n1,2020-01-01,0,1,2\n"
+    )
     assert load(path, "numbers3")[0][2] == (0, 1, 2)
     path.write_text("draw_no,draw_date,d1,d2,d3\n1,2020-01-01,0,1,10\n")
     with pytest.raises(ValueError, match="OUT_OF_RANGE"):
@@ -60,7 +69,9 @@ def test_discovery_and_cli(tmp_path, monkeypatch):
         writer.writerow(("draw_no", "draw_date", "d1", "d2", "d3"))
         writer.writerows((n, d.isoformat(), *v) for n, d, v in rows_for("numbers3"))
     out = tmp_path / "out"
-    monkeypatch.setattr(sys, "argv", ["forecast", "--data-root", str(data), "--out", str(out)])
+    monkeypatch.setattr(
+        sys, "argv", ["forecast", "--data-root", str(data), "--out", str(out)]
+    )
     assert main() == 2
     result = json.loads((out / "predictions.json").read_text())["games"]
     assert result["numbers3"]["status"] == "PREDICTED"
