@@ -1,0 +1,2 @@
+# Local-first
+Scope: only this repository, feature branch based on verified main. Implement locally, run mock tests without live network, scan exact deliverables, independently review, then commit/push with explicit delivery gates and read back SHA. No automatic merge or CI. Use a local state directory for raw evidence and SQLite. Do not bypass failures. AGENTS.md governs limits. A failed delivery must leave main and prior assets unchanged.
