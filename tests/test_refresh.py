@@ -13,19 +13,29 @@ def make_csv(game, count, final_draw, change=False, age=1):
     writer = csv.writer(out)
     prefix = "d" if game.startswith("numbers") else "n"
     positions = SPECS[game][0]
-    writer.writerow(["draw_no", "draw_date", *(f"{prefix}{i + 1}" for i in range(positions))])
+    writer.writerow(
+        ["draw_no", "draw_date", *(f"{prefix}{i + 1}" for i in range(positions))]
+    )
     for i in range(count):
         values = [bounds(game, p)[0] for p in range(positions)]
         if change and i == 0:
             values[-1] += 1
-        writer.writerow([final_draw - count + i + 1, (date.today() - timedelta(days=age + count - i - 1)).isoformat(), *values])
+        writer.writerow(
+            [
+                final_draw - count + i + 1,
+                (date.today() - timedelta(days=age + count - i - 1)).isoformat(),
+                *values,
+            ]
+        )
     return out.getvalue().encode()
 
 
 def inputs(root):
     root.mkdir()
     for game in SPECS:
-        (root / f"{game}.csv").write_bytes(make_csv(game, 100, MINIMUM[game] - 1, age=2))
+        (root / f"{game}.csv").write_bytes(
+            make_csv(game, 100, MINIMUM[game] - 1, age=2)
+        )
 
 
 def test_refresh_six_games(tmp_path):
@@ -47,7 +57,15 @@ def test_refresh_six_games(tmp_path):
     assert before == {p.name: p.read_bytes() for p in source.iterdir()}
 
 
-@pytest.mark.parametrize("mode,reason", [("conflict", "HISTORY_CONFLICT_OR_TRUNCATION"), ("old", "STALE_INPUT"), ("denied", "ROBOTS_DISALLOWED"), ("unavailable", "ROBOTS_UNVERIFIED")])
+@pytest.mark.parametrize(
+    "mode,reason",
+    [
+        ("conflict", "HISTORY_CONFLICT_OR_TRUNCATION"),
+        ("old", "STALE_INPUT"),
+        ("denied", "ROBOTS_DISALLOWED"),
+        ("unavailable", "ROBOTS_UNVERIFIED"),
+    ],
+)
 def test_fail_closed(tmp_path, mode, reason):
     source = tmp_path / "source"
     inputs(source)
@@ -56,7 +74,11 @@ def test_fail_closed(tmp_path, mode, reason):
         if url == ROBOTS:
             if mode == "unavailable":
                 raise FetchError("NETWORK_ERROR")
-            return b"User-agent: *\nDisallow: /csv/\n" if mode == "denied" else b"User-agent: *\nDisallow:\n"
+            return (
+                b"User-agent: *\nDisallow: /csv/\n"
+                if mode == "denied"
+                else b"User-agent: *\nDisallow:\n"
+            )
         assert mode not in ("denied", "unavailable")
         game = next(g for g, u in URLS.items() if u == url)
         if mode == "old":
@@ -110,7 +132,10 @@ def test_retry_budget(monkeypatch):
     assert calls == [URLS["mini"]] * 3
 
 
-@pytest.mark.parametrize("crawl,rate,expected", [(3, "2/9", 4.5), (8, "2/9", 8.0), (0, "10/1", 2.0), (31, "2/9", None)])
+@pytest.mark.parametrize(
+    "crawl,rate,expected",
+    [(3, "2/9", 4.5), (8, "2/9", 8.0), (0, "10/1", 2.0), (31, "2/9", None)],
+)
 def test_robots_interval(tmp_path, monkeypatch, crawl, rate, expected):
     source = tmp_path / "source"
     inputs(source)
