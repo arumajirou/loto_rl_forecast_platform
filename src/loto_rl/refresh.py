@@ -90,11 +90,11 @@ def refresh(source: Path, output: Path, fetch: Callable[[str], bytes]) -> dict[s
         if robots_text.lstrip().startswith("<"):
             raise FetchError("INVALID_ROBOTS")
         robots.parse(robots_text.splitlines())
-        delay = robots.crawl_delay(AGENT) or 0
+        delay = float(robots.crawl_delay(AGENT) or 0)
         request_rate = robots.request_rate(AGENT)
         if request_rate:
-            delay = max(delay, request_rate.seconds / request_rate.requests)
-        if delay > 30:
+            delay = max(delay, float(request_rate.seconds) / float(request_rate.requests))
+        if not 0 <= delay <= 30:
             raise FetchError("ROBOTS_DELAY_TOO_LONG")
         if isinstance(fetch, Client):
             fetch.interval = max(fetch.interval, delay)

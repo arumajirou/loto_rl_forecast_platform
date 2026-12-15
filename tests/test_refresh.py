@@ -108,3 +108,27 @@ def test_retry_budget(monkeypatch):
     with pytest.raises(FetchError, match="HTTP_503"):
         client(URLS["mini"])
     assert calls == [URLS["mini"]] * 3
+
+
+@pytest.mark.parametrize("crawl,rate,expected", [(3, "2/9", 4.5), (8, "2/9", 8.0), (0, "10/1", 2.0), (31, "2/9", None)])
+def test_robots_interval(tmp_path, monkeypatch, crawl, rate, expected):
+    source = tmp_path / "source"
+    inputs(source)
+    client = Client()
+    intervals = []
+
+    def transport(self, url):
+        if url == ROBOTS:
+            return f"User-agent: *\nDisallow:\nCrawl-delay: {crawl}\nRequest-rate: {rate}\n".encode()
+        intervals.append(self.interval)
+        game = next(g for g, u in URLS.items() if u == url)
+        return make_csv(game, 101, MINIMUM[game])
+
+    monkeypatch.setattr(Client, "__call__", transport)
+    report = refresh(source, tmp_path / "fresh", client)
+    if expected is None:
+        assert report["status"] == "PARTIAL_OR_BLOCKED"
+        assert not intervals
+    else:
+        assert report["status"] == "SOURCE_RECENT_UNCONFIRMED"
+        assert intervals == [expected] * 6
