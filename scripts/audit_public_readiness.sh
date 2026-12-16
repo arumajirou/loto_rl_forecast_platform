@@ -17,7 +17,7 @@ STEP=preflight
 finish() { rc=$?; printf '%s\n' "$rc" > "$OUT/exitcode.txt"; printf 'STEP=%s\nEXIT_CODE=%s\nOUT=%s\n' "$STEP" "$rc" "$OUT"; }
 trap finish EXIT
 exec </dev/null
-bounded() { setsid --wait timeout --kill-after=10s "$@" </dev/null; }
+bounded() { setsid --wait timeout --kill-after=10s "$@"; }
 api() { bounded 90s gh api "$@"; }
 exec 9>>"$STATE/bootstrap.lock"
 flock -n -x 9
@@ -43,7 +43,7 @@ for endpoint in issues issues/comments pulls releases; do
     name="${endpoint//\//-}"
     query='per_page=100'
     [[ "$endpoint" != issues && "$endpoint" != pulls ]] || query+='&state=all'
-    api --paginate --slurp "repos/$REPO/$endpoint?$query" > "$OUT/scope/$name.json"
+    api --paginate "repos/$REPO/$endpoint?$query" > "$OUT/$name.pages"
 done
 for endpoint in runs artifacts; do
     api "repos/$REPO/actions/$endpoint?per_page=1" --jq .total_count > "$OUT/$endpoint-count.txt"
@@ -95,11 +95,30 @@ for sha in git("rev-list", "--all").decode().splitlines():
         if meta.split()[1] != b"blob" or meta.startswith(b"120000 "):
             raise SystemExit("BLOCKED: nonregular historical path")
         paths.add(name.decode("utf-8", errors="strict"))
-(out / "historical-paths.json").write_text(json.dumps(sorted(paths), indent=2))
+(scope / "historical-paths.json").write_text(json.dumps(sorted(paths), indent=2))
 
 def pages(name):
-    items = json.loads((scope / f"{name}.json").read_text())
-    return [item for page in items for item in page]
+    raw = (out / f"{name}.pages").read_text(encoding="utf-8")
+    decoder = json.JSONDecoder()
+    items = []
+    seen = set()
+    count = 0
+    while raw.strip():
+        raw = raw.lstrip()
+        page, end = decoder.raw_decode(raw)
+        raw = raw[end:]
+        count += 1
+        if not isinstance(page, list) or count > 1000:
+            raise SystemExit("BLOCKED: invalid pagination")
+        for item in page:
+            if not isinstance(item, dict) or type(item.get("id")) is not int or item["id"] in seen:
+                raise SystemExit("BLOCKED: invalid or duplicate page item")
+            seen.add(item["id"])
+            items.append(item)
+    if not count:
+        raise SystemExit("BLOCKED: empty pagination response")
+    (scope / f"{name}.json").write_text(json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8")
+    return items
 
 issues, comments = pages("issues"), pages("issues-comments")
 if len({c["id"] for c in comments}) != len(comments) or sum(i["comments"] for i in issues) != len(comments):
